@@ -2,6 +2,7 @@ fastapi
 uvicorn
 httpx
 anthropic
+openai
 python-dotenv
 pydantic
 sqlalchemy

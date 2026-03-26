@@ -3,7 +3,7 @@ API routes for paper search and history
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import List
+from typing import Optional
 from datetime import datetime
 
 from app.models.schemas import (
@@ -13,7 +13,7 @@ from app.models.schemas import (
     HistoryResponse,
     HistoryItem
 )
-from app.db.database import get_db, init_db, SearchHistory
+from app.db.database import get_db, init_db, SearchHistory, SessionLocal
 from app.services.search import search_service
 from app.services.summary import summary_service
 
@@ -23,11 +23,12 @@ router = APIRouter()
 @router.on_event("startup")
 async def startup_event():
     """Initialize database on startup"""
-    init_db()
+    if SessionLocal:
+        init_db()
 
 
 @router.post("/search", response_model=SearchResponse)
-async def search_papers(request: SearchRequest, db: Session = Depends(get_db)):
+async def search_papers(request: SearchRequest, db: Optional[Session] = Depends(get_db)):
     """
     Search for academic papers based on query and filters
     """
@@ -42,17 +43,18 @@ async def search_papers(request: SearchRequest, db: Session = Depends(get_db)):
     # Generate AI summaries
     papers = await summary_service.batch_generate(papers)
 
-    # Save to history
-    history = SearchHistory(
-        query=request.query,
-        max_results=request.max_results,
-        sort_by=request.sort_by,
-        domains=request.domains,
-        result_count=len(papers),
-        timestamp=datetime.now()
-    )
-    db.add(history)
-    db.commit()
+    # Save to history (only if database is configured)
+    if db:
+        history = SearchHistory(
+            query=request.query,
+            max_results=request.max_results,
+            sort_by=request.sort_by,
+            domains=request.domains,
+            result_count=len(papers),
+            timestamp=datetime.now()
+        )
+        db.add(history)
+        db.commit()
 
     return SearchResponse(
         results=papers,
@@ -62,10 +64,13 @@ async def search_papers(request: SearchRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/history", response_model=HistoryResponse)
-async def get_history(skip: int = 0, limit: int = 20, db: Session = Depends(get_db)):
+async def get_history(skip: int = 0, limit: int = 20, db: Optional[Session] = Depends(get_db)):
     """
     Get search history
     """
+    if not db:
+        return HistoryResponse(items=[], total=0)
+
     total = db.query(SearchHistory).count()
     items = db.query(SearchHistory).order_by(
         SearchHistory.timestamp.desc()
@@ -88,10 +93,13 @@ async def get_history(skip: int = 0, limit: int = 20, db: Session = Depends(get_
 
 
 @router.delete("/history/{history_id}")
-async def delete_history(history_id: int, db: Session = Depends(get_db)):
+async def delete_history(history_id: int, db: Optional[Session] = Depends(get_db)):
     """
     Delete a search history entry
     """
+    if not db:
+        raise HTTPException(status_code=503, detail="Database not configured")
+
     item = db.query(SearchHistory).filter(SearchHistory.id == history_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="History item not found")
@@ -103,7 +111,7 @@ async def delete_history(history_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/paper/{paper_id}")
-async def get_paper(paper_id: str, db: Session = Depends(get_db)):
+async def get_paper(paper_id: str):
     """
     Get detailed paper information
     """
@@ -122,6 +130,7 @@ async def health_check():
         "timestamp": datetime.now().isoformat(),
         "services": {
             "search": "enabled",
-            "summary": "enabled" if summary_service.enabled else "disabled"
+            "summary": "enabled" if summary_service.enabled else "disabled",
+            "database": "enabled" if SessionLocal else "disabled"
         }
     }

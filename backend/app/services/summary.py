@@ -1,8 +1,9 @@
 """
 Summary generation service using AI
+Supports both Anthropic Claude and OpenAI API formats
 """
 import os
-import anthropic
+import json
 from typing import List, Dict, Optional
 
 
@@ -10,13 +11,38 @@ class SummaryService:
     """Service for generating paper summaries and identifying innovations"""
 
     def __init__(self):
-        api_key = os.getenv("ANTHROPIC_API_KEY")
-        if api_key:
-            self.client = anthropic.Anthropic(api_key=api_key)
-            self.enabled = True
-        else:
-            self.enabled = False
-            print("Warning: ANTHROPIC_API_KEY not set. AI summary disabled.")
+        self.enabled = False
+        self.provider = None
+        self.client = None
+
+        # Check for Anthropic API key
+        anthropic_key = os.getenv("ANTHROPIC_API_KEY")
+        # Check for OpenAI API key (supports sk- prefix)
+        openai_key = os.getenv("OPENAI_API_KEY")
+
+        if anthropic_key:
+            try:
+                import anthropic
+                self.client = anthropic.Anthropic(api_key=anthropic_key)
+                self.enabled = True
+                self.provider = "anthropic"
+                print("Using Anthropic Claude API for summaries")
+            except ImportError:
+                print("Warning: anthropic package not installed")
+
+        elif openai_key:
+            try:
+                import openai
+                self.client = openai.OpenAI(api_key=openai_key)
+                self.enabled = True
+                self.provider = "openai"
+                print("Using OpenAI API for summaries")
+            except ImportError:
+                print("Warning: openai package not installed")
+
+        if not self.enabled:
+            print("Warning: No AI API key set. AI summary disabled.")
+            print("Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable AI summaries.")
 
     async def generate_summary(
         self,
@@ -39,13 +65,21 @@ class SummaryService:
         prompt = self._build_prompt(title, abstract, authors)
 
         try:
-            message = self.client.messages.create(
-                model="claude-3-haiku-20240307",
-                max_tokens=800,
-                messages=[{"role": "user", "content": prompt}]
-            )
+            if self.provider == "anthropic":
+                response = self.client.messages.create(
+                    model="claude-3-haiku-20240307",
+                    max_tokens=800,
+                    messages=[{"role": "user", "content": prompt}]
+                )
+                response_text = response.content[0].text
+            elif self.provider == "openai":
+                response = self.client.chat.completions.create(
+                    model="gpt-3.5-turbo",
+                    max_tokens=800,
+                    messages=[{"role": "user", "content": prompt}]
+                )
+                response_text = response.choices[0].message.content
 
-            response_text = message.content[0].text
             return self._parse_ai_response(response_text)
 
         except Exception as e:

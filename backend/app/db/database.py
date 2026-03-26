@@ -23,20 +23,31 @@ class SearchHistory(Base):
     timestamp = Column(DateTime, default=datetime.now)
 
 
-# Database setup
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./paper_rag.db")
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Database setup (optional - only init if DATABASE_URL is set)
+DATABASE_URL = os.getenv("DATABASE_URL")
+_engine = None
+_SessionLocal = None
+
+if DATABASE_URL:
+    _engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+    _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
+
+# Export engine and SessionLocal for conditional use
+engine = _engine
+SessionLocal = _SessionLocal
 
 
 def init_db():
     """Initialize database tables"""
-    Base.metadata.create_all(bind=engine)
+    if _engine:
+        Base.metadata.create_all(bind=_engine)
 
 
 def get_db():
     """Get database session"""
-    db = SessionLocal()
+    if not _SessionLocal:
+        return None
+    db = _SessionLocal()
     try:
         yield db
     finally:
